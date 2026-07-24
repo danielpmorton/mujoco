@@ -141,7 +141,23 @@ def jax_callable_variadic_tuple(
     )
 
     flat_args, in_tree = jax.tree.flatten(args)
-    return my_callable(*flat_args, **kwargs)
+    result = my_callable(*flat_args, **kwargs)
+
+    if not hasattr(jax, 'typeof') or not hasattr(jax.lax, 'pcast'):
+      return result
+
+    # Warp FFI output descriptors do not inherit varying manual mesh axes.
+    input_vma = frozenset().union(
+        *(jax.typeof(x).manual_axis_type.varying for x in flat_args)
+    )
+
+    def propagate_vma(x):
+      missing = input_vma - jax.typeof(x).manual_axis_type.varying
+      return (
+          jax.lax.pcast(x, tuple(missing), to='varying') if missing else x
+      )
+
+    return jax.tree.map(propagate_vma, result)
 
   return callable_wrapper
 
